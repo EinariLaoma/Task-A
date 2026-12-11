@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { clone as skClone } from '../vendor/SkeletonUtils.js';
 import { clamp, angleDiff, lerp } from './util.js';
 import { Audio } from './audio.js';
+import { wetPatch } from './gfx.js';
 
 const WALK = 1.35, RUN = 3.7;
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpV2 = new THREE.Vector3();
@@ -23,7 +24,8 @@ export class Enemies {
     this.flash = new THREE.PointLight(0xffc070, 0, 12, 2); scene.add(this.flash); this.flashT = 0;
     // materials: field-grey uniform + dark gas-mask lenses
     const src = gltf.scene; let tex = null; src.traverse(o => { if (o.isMesh && o.material.map) tex = o.material.map; });
-    this.bodyMat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(0.42, 0.46, 0.4), roughness: 0.75, metalness: 0.1, envMapIntensity: 0.6 });
+    this.bodyMat = new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color(0.2, 0.22, 0.19), roughness: 0.8, metalness: 0.05, envMapIntensity: 0.5 });
+    wetPatch(this.bodyMat, { porosity: 0.3, gloss: 0.35 });
     this.visorMat = new THREE.MeshStandardMaterial({ color: 0x080a0c, roughness: 0.12, metalness: 0.6, envMapIntensity: 1.5 });
     this.gearMat = new THREE.MeshStandardMaterial({ color: 0x3a3d33, roughness: 0.55, metalness: 0.35, envMapIntensity: 0.8 });
     this.woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.6 });
@@ -32,13 +34,13 @@ export class Enemies {
   }
   makeModel() {
     const m = skClone(this.gltf.scene);
-    m.traverse(o => { if (o.isMesh || o.isSkinnedMesh) { o.material = /visor/i.test(o.name) ? this.visorMat : this.bodyMat; o.frustumCulled = false; } });
+    m.traverse(o => { if (o.isMesh || o.isSkinnedMesh) { o.material = /visor/i.test(o.name) ? this.visorMat : this.bodyMat; o.frustumCulled = false; o.castShadow = true; o.receiveShadow = true; } });
     const bones = {}; m.traverse(o => { if (o.isBone) bones[o.name] = o; });
     // helmet (Stahlhelm-like silhouette)
     const helmet = new THREE.Group();
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.155, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), this.gearMat); dome.scale.set(1, 0.92, 1.12); helmet.add(dome);
     const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.152, 0.19, 0.08, 18, 1, true), this.gearMat); skirt.position.y = -0.005; skirt.scale.set(1, 1, 1.12); helmet.add(skirt);
-    this.scene.add(helmet);
+    helmet.traverse(o => { if (o.isMesh) o.castShadow = true; }); this.scene.add(helmet);
     // rifle slung across the back
     const rifle = new THREE.Group();
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.85, 6), this.metalMat); barrel.position.y = 0.35; rifle.add(barrel);
@@ -55,14 +57,14 @@ export class Enemies {
       this.scene.add(m);
       const g = { def, m, bones, helmet, rifle, mixer, acts, pos: new THREE.Vector3(def.path[0].x, 0, def.path[0].z), yaw: def.yaw ?? 0,
         state: 'patrol', sus: 0, wp: 0, waitT: 0, path: null, pathTarget: null, lastKnown: new THREE.Vector3(), lostT: 0, searchT: 0,
-        shootCD: 0, alive: true, deadT: 0, heightened: 0, whistleCD: 0, speed: 0, anim: null, seeing: false, spotted: false, scanPh: Math.random() * 6, dir: 1 };
+        shootCD: 0, alive: true, deadT: 0, hp: 100, flinch: 0, heightened: 0, whistleCD: 0, speed: 0, anim: null, seeing: false, spotted: false, scanPh: Math.random() * 6, dir: 1 };
       if (def.lantern) { g.lantern = this.world.lanternMesh(); g.lantern.scale.setScalar(0.9); this.scene.add(g.lantern); g.lanternLight = this.world.addLamp(new THREE.Vector3(), 0xffa04a, 9, 2.6, true); g.lamp = this.world.lamps[this.world.lamps.length - 1]; }
       this.play(g, 'Idle'); this.list.push(g);
     }
   }
   reset() { for (const g of this.list) this.resetGuard(g); }
   resetGuard(g) {
-    const d = g.def; g.pos.set(d.path[0].x, 0, d.path[0].z); g.yaw = d.yaw ?? 0; g.state = 'patrol'; g.sus = 0; g.wp = 0; g.waitT = 0; g.path = null; g.alive = true; g.deadT = 0; g.heightened = 0; g.spotted = false; g.m.rotation.set(0, 0, 0); g.m.visible = true; g.helmet.visible = g.rifle.visible = true;
+    const d = g.def; g.pos.set(d.path[0].x, 0, d.path[0].z); g.yaw = d.yaw ?? 0; g.state = 'patrol'; g.sus = 0; g.wp = 0; g.waitT = 0; g.path = null; g.alive = true; g.deadT = 0; g.hp = 100; g.flinch = 0; g.helmetFly = null; g.knock = null; g.heightened = 0; g.spotted = false; g.m.rotation.set(0, 0, 0); g.m.visible = true; g.helmet.visible = g.rifle.visible = true;
     if (g.lantern) { g.lantern.visible = true; g.lanternLight.visible = true; }
     g.mixer.timeScale = 1; this.play(g, 'Idle');
   }
@@ -103,9 +105,37 @@ export class Enemies {
     }
     return best;
   }
+  // bone-capsule hitboxes: head sphere, torso, arms, legs
+  hitscan(o, d, maxD) {
+    let best = null; const P = new THREE.Vector3(), Q2 = new THREE.Vector3();
+    const B = (g, n) => { const b = g.bones['mixamorig' + n]; return b ? b.getWorldPosition(new THREE.Vector3()) : null; };
+    const seg = (g, a, b, r, part) => { if (!a || !b) return; const [dist, t] = raySegDist(o, d, a, b); if (dist < r && t > 0 && t < maxD && (!best || t < best.t)) best = { g, t, part, point: o.clone().addScaledVector(d, t) }; };
+    for (const g of this.list) {
+      if (!g.alive) continue;
+      if (Math.hypot(g.pos.x - o.x, g.pos.z - o.z) > maxD + 2) continue;
+      g.m.updateMatrixWorld(true);
+      const head = B(g, 'Head'); if (head) { head.y += 0.09; const toH = P.subVectors(head, o); const th = toH.dot(d); if (th > 0 && th < maxD) { const dist = Q2.copy(toH).addScaledVector(d, -th).length(); if (dist < 0.135 && (!best || th < best.t)) best = { g, t: th, part: 'head', point: o.clone().addScaledVector(d, th) }; } }
+      seg(g, B(g, 'Hips'), B(g, 'Neck'), 0.2, 'torso');
+      for (const s of ['Left', 'Right']) {
+        seg(g, B(g, s + 'Arm'), B(g, s + 'ForeArm'), 0.07, 'limb'); seg(g, B(g, s + 'ForeArm'), B(g, s + 'Hand'), 0.06, 'limb');
+        seg(g, B(g, s + 'UpLeg'), B(g, s + 'Leg'), 0.09, 'limb'); seg(g, B(g, s + 'Leg'), B(g, s + 'Foot'), 0.07, 'limb');
+      }
+    }
+    return best;
+  }
+  damage(g, amount, dir, part, point) {
+    if (!g.alive) return { killed: false };
+    g.hp -= amount;
+    if (part === 'head' && !g.helmetFly) { g.helmetFly = { v: new THREE.Vector3(dir.x * 3.5, 2.6 + Math.random(), dir.z * 3.5), w: new THREE.Vector3(Math.random() * 14 - 7, Math.random() * 10 - 5, Math.random() * 14 - 7), p: g.helmet.position.clone(), rest: false }; }
+    if (g.hp <= 0) { g.knock = dir.clone(); this.kill(g); return { killed: true }; }
+    g.flinch = 1; g.state = 'alert'; g.sus = 1; g.lastKnown.set(g.pos.x - dir.x * 20, 0, g.pos.z - dir.z * 20); g.heightened = 120; g.shootCD = Math.max(g.shootCD, 0.8); this.onAlert?.(g);
+    return { killed: false };
+  }
   kill(g, silent = false) {
     g.alive = false; g.deadT = 0; g.state = 'dead'; g.sus = 0; g.mixer.timeScale = 0;
-    g.fallDir = Math.random() < 0.5 ? 1 : -1; if (g.lantern) { g.lanternLight.visible = false; }
+    g.fallDir = Math.random() < 0.5 ? 1 : -1;
+    if (g.knock) { const f = new THREE.Vector3(Math.sin(g.yaw), 0, Math.cos(g.yaw)); g.fallDir = g.knock.dot(f) > 0 ? -1 : 1; }
+    if (g.lantern) { g.lanternLight.visible = false; }
     this.onKill?.(g, silent);
   }
   // knife takedown candidate: guard close, player behind, not alert
@@ -142,6 +172,7 @@ export class Enemies {
       // animation by speed
       if (g.speed > 2.2) this.play(g, 'Run', g.speed / RUN); else if (g.speed > 0.3) this.play(g, 'Walk', g.speed / WALK); else this.play(g, 'Idle');
       g.mixer.update(dt);
+      if (g.flinch > 0) { g.flinch = Math.max(0, g.flinch - dt * 3); const sp = g.bones.mixamorigSpine1 || g.bones.mixamorigSpine; if (sp) sp.rotation.x -= g.flinch * 0.6; }
       g.pos.y = this.world.heightAt(g.pos.x, g.pos.z);
       g.m.position.copy(g.pos); g.m.rotation.y = g.yaw + Math.PI;
       this.attach(g);
@@ -153,12 +184,14 @@ export class Enemies {
   attach(g) {
     g.m.updateMatrixWorld(true);
     const head = g.bones.mixamorigHead, spine = g.bones.mixamorigSpine2, hand = g.bones.mixamorigLeftHand;
-    if (head) { head.getWorldPosition(tmpV); g.helmet.position.copy(tmpV); g.helmet.position.y += g.helmetUp ?? 0.11; g.helmet.rotation.set(0.12, g.yaw, 0, 'YXZ'); }
+    if (head && !g.helmetFly) { head.getWorldPosition(tmpV); g.helmet.position.copy(tmpV); g.helmet.position.y += g.helmetUp ?? 0.11; g.helmet.rotation.set(0.12, g.yaw, 0, 'YXZ'); }
     if (spine) { spine.getWorldPosition(tmpV); const fwd = new THREE.Vector3(Math.sin(g.yaw), 0, Math.cos(g.yaw)); g.rifle.position.copy(tmpV).addScaledVector(fwd, -0.2); g.rifle.rotation.set(0, g.yaw, 0.55, 'YXZ'); g.rifle.rotateZ(0); }
     if (g.lantern && hand) { hand.getWorldPosition(tmpV); g.lantern.position.copy(tmpV).add(new THREE.Vector3(0, -0.22, 0)); g.lantern.rotation.y = g.yaw; g.lanternLight.position.copy(g.lantern.position); g.lamp.pos.copy(g.lantern.position); }
   }
   updateDead(g, dt) {
-    if (g.deadT < 1) { g.deadT += dt; const t = Math.min(1, g.deadT / 0.75); const e = t * t; g.m.rotation.set(-Math.PI / 2 * e * g.fallDir * 0.98, g.yaw + Math.PI, 0, 'YXZ'); g.m.position.y = g.pos.y + e * 0.12; this.attach(g); if (t >= 1) { g.helmet.position.set(g.pos.x + Math.sin(g.yaw) * -1.6 * g.fallDir, g.pos.y + 0.12, g.pos.z + Math.cos(g.yaw) * -1.6 * g.fallDir); g.helmet.rotation.set(1.4, 0, 0.3); if (g.lantern) { g.lantern.position.set(g.pos.x + 0.7, g.pos.y + 0.12, g.pos.z); } } }
+    if (g.knock && g.deadT < 0.5) { g.pos.addScaledVector(g.knock, dt * 1.4 * (1 - g.deadT * 2)); g.pos.y = this.world.heightAt(g.pos.x, g.pos.z); }
+    if (g.helmetFly && !g.helmetFly.rest) { const h = g.helmetFly; h.v.y -= 9.8 * dt; h.p.addScaledVector(h.v, dt); g.helmet.rotation.x += h.w.x * dt; g.helmet.rotation.z += h.w.z * dt; const gy = this.world.heightAt(h.p.x, h.p.z) + 0.08; if (h.p.y < gy) { h.p.y = gy; if (h.v.y < -1.5) { h.v.y *= -0.3; h.v.x *= 0.5; h.v.z *= 0.5; h.w.multiplyScalar(0.4); Audio.sfx?.('helmet', { gain: 0.15, rate: 1.3 }); } else { h.rest = true; g.helmet.rotation.set(Math.PI * 0.95, Math.random() * 6, 0.2); } } g.helmet.position.copy(h.p); }
+    if (g.deadT < 1) { g.deadT += dt; const t = Math.min(1, g.deadT / 0.75); const e = t * t; g.m.rotation.set(-Math.PI / 2 * e * g.fallDir * 0.98, g.yaw + Math.PI, 0, 'YXZ'); g.m.position.y = g.pos.y + e * 0.12; this.attach(g); if (g.helmetFly) g.helmet.position.copy(g.helmetFly.p); if (t >= 1 && !g.helmetFly) { g.helmet.position.set(g.pos.x + Math.sin(g.yaw) * -1.6 * g.fallDir, g.pos.y + 0.12, g.pos.z + Math.cos(g.yaw) * -1.6 * g.fallDir); g.helmet.rotation.set(1.4, 0, 0.3); if (g.lantern) { g.lantern.position.set(g.pos.x + 0.7, g.pos.y + 0.12, g.pos.z); } } }
   }
   patrol(g, dt) {
     const path = g.def.path; const wp = path[g.wp];
@@ -236,9 +269,19 @@ export class Enemies {
     const hm = g.bones.mixamorigRightHand; const p = hm ? hm.getWorldPosition(new THREE.Vector3()) : g.pos.clone().setY(g.pos.y + 1.4);
     p.add(new THREE.Vector3(Math.sin(g.yaw), 0, Math.cos(g.yaw)).multiplyScalar(0.6)); p.y = g.pos.y + 1.45;
     this.flash.position.copy(p); this.flash.intensity = 6; this.muzzle.position.copy(p); this.muzzle.visible = true; this.flashT = 0.07;
-    Audio.shot(d);
+    Audio.gunshot('rifle', d, this.pan(g));
+    this.fx?.flash(p, 1.1, 0xffb060, 0.07); this.fx?.smokePuff(p, new THREE.Vector3(Math.sin(g.yaw), 0, Math.cos(g.yaw)), 4, 0.9);
     let pHit = clamp(0.82 - d / 32, 0.12, 0.72); if (P.stance === 'crouch') pHit *= 0.75; if (P.running) pHit *= 0.6; if (P.inBush) pHit *= 0.65;
-    if (Math.random() < pHit) P.damage(g); else Audio._noise('white', 'bandpass', 3500, 1.5, 0.12, 0.002, 0.12);
+    const target = new THREE.Vector3(P.pos.x, P.eyeY - 0.35, P.pos.z);
+    if (Math.random() < pHit) { P.damage(g); this.fx?.tracer(p, target, 0.02, 0.09); }
+    else {
+      // miss: the round cracks past and kicks up dirt or chips a wall behind the player
+      const miss = target.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2.2, (Math.random() - 0.6) * 1.6, (Math.random() - 0.5) * 2.2));
+      const dir = miss.clone().sub(p).normalize(); const far = p.clone().addScaledVector(dir, d + 25);
+      this.fx?.tracer(p, far, 0.02, 0.12); Audio.nearMiss?.(this.pan(g) * -0.5);
+      const hit = this.world.rayHit?.(p, dir, d + 25);
+      if (hit && this.fx) this.fx.impact(hit.point, hit.normal, hit.surface, dir);
+    }
     this.onShot?.(g);
   }
 }

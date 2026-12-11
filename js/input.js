@@ -15,16 +15,17 @@ export const Input = {
     const K = this.keys;
     addEventListener('keydown', e => {
       if (e.repeat) return; K[e.code] = true;
-      const map = { KeyE: 'interact', KeyF: 'interact', KeyR: 'reload', KeyC: 'crouch', ControlLeft: 'crouch', Escape: 'pause', KeyP: 'pause', KeyJ: 'journal', Tab: 'journal', Space: 'skip', Enter: 'skip' };
+      const map = { KeyE: 'interact', KeyF: 'interact', KeyR: 'reload', KeyC: 'crouch', ControlLeft: 'crouch', Escape: 'pause', KeyP: 'pause', KeyJ: 'journal', Tab: 'journal', Space: 'skip', Enter: 'skip', KeyQ: 'swap', Digit1: 'weapon1', Digit2: 'weapon2' };
       if (map[e.code]) { this.press(map[e.code]); if (e.code === 'Tab') e.preventDefault(); }
     });
     addEventListener('keyup', e => { K[e.code] = false; });
     canvas.addEventListener('mousedown', e => {
       if (!this.enabled) return;
       if (!this.touch && document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
-      if (e.button === 0) this.press('fire'); if (e.button === 2) this.aim = true;
+      if (e.button === 0) { this.press('fire'); this.fireHeld = true; } if (e.button === 2) this.aim = true;
     });
-    addEventListener('mouseup', e => { if (e.button === 2) this.aim = false; });
+    addEventListener('mouseup', e => { if (e.button === 2) this.aim = false; if (e.button === 0) this.fireHeld = false; });
+    let wheelT = 0; addEventListener('wheel', e => { if (!this.enabled || performance.now() - wheelT < 250) return; wheelT = performance.now(); this.press('swap'); }, { passive: true });
     addEventListener('contextmenu', e => e.preventDefault());
     addEventListener('mousemove', e => { if (document.pointerLockElement === canvas) { this.look.x += e.movementX * 0.0022 * this.sens; this.look.y += e.movementY * 0.0022 * this.sens; } });
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && this.enabled && !this.touch) this.press('pause'); });
@@ -70,7 +71,8 @@ export const Input = {
     };
     zone.addEventListener('touchend', end); zone.addEventListener('touchcancel', end);
     const bind = (id, fn) => { const el = document.getElementById(id); el.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); el.classList.add('down'); fn(true); }, { passive: false }); el.addEventListener('touchend', e => { e.preventDefault(); el.classList.remove('down'); fn(false); }, { passive: false }); };
-    bind('b-fire', d => d && this.press('fire'));
+    bind('b-fire', d => { if (d) this.press('fire'); this.fireHeld = d; });
+    bind('b-swap', d => d && this.press('swap'));
     bind('b-aim', d => { if (d) this.aim = !this.aim; document.getElementById('b-aim').classList.toggle('active', this.aim); });
     bind('b-crouch', d => d && this.press('crouch'));
     bind('b-use', d => d && this.press('interact'));

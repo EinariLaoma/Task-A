@@ -18,8 +18,6 @@
 <body>
 <canvas id="c"></canvas>
 <canvas id="fx"></canvas>
-<div id="grain"></div>
-<div id="vignette"></div>
 <div id="hurt"></div>
 <div id="lids"><i></i><i></i></div>
 <div id="fade"></div>
@@ -28,11 +26,11 @@
 <div id="hud" class="hidden">
   <div id="obj"><div class="lbl">当前目标</div><div id="objT"></div><div id="objD"></div><div id="clues"><i></i><i></i><i></i></div></div>
   <div id="tr"><div id="watch"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 13V9M12 13l3 2M10 3h4"/></svg><span id="clock">03:52</span></div><button id="b-pause" aria-label="暂停"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button></div>
-  <div id="xh"></div>
+  <div id="xh"></div><div id="hm"><i></i><i></i><i></i><i></i></div>
   <div id="prompt"><span class="k" id="promptK">E</span><span id="promptT"></span></div>
   <div id="toast"></div>
   <div id="status"><div id="hp"><i></i><i></i><i></i></div><div id="stance">站立</div><div id="vis"><div id="visBar"></div></div></div>
-  <div id="ammo"><span id="chamber"></span><span id="reserve">7</span></div>
+  <div id="ammo"><span id="wname">Gewehr 98</span><span id="pips"></span><span id="mag">5</span><span id="reserve">10</span></div>
 </div>
 <div id="subs"></div>
 <div id="card"><div class="no"></div><div class="tt"></div></div>
@@ -46,6 +44,7 @@
   <div class="tbtn" id="b-crouch"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M12 8l-2 5 4 2-1 5M10 13l-3 3"/></svg></div>
   <div class="tbtn" id="b-reload"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M19 4v4h-4"/></svg></div>
   <div class="tbtn" id="b-use"><span>查看</span></div>
+  <div class="tbtn" id="b-swap"><svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg></div>
 </div>
 
 <!-- screens -->
@@ -84,19 +83,19 @@
 <div id="help" class="screen panel"><div class="box scroll">
   <h2>操作说明</h2>
   <div class="cols">
-    <div><h3>触屏</h3><p>左半屏拖动：移动（推到边缘奔跑）</p><p>右半屏拖动：环顾</p><p>右下按钮：开火 / 瞄准 / 蹲伏 / 装填</p><p>“查看”按钮出现时可交互、刀杀</p></div>
-    <div><h3>键鼠</h3><p>WASD 移动，Shift 奔跑</p><p>鼠标：环顾；左键开火，右键瞄准</p><p>C 蹲伏，R 装填，E 交互 / 刀杀</p><p>J 日志，Esc 暂停</p></div>
+    <div><h3>触屏</h3><p>左半屏拖动：移动（推到边缘奔跑）</p><p>右半屏拖动：环顾</p><p>右下按钮：开火 / 瞄准 / 蹲伏 / 装填 / 换枪</p><p>“查看”按钮出现时可交互、刀杀</p></div>
+    <div><h3>键鼠</h3><p>WASD 移动，Shift 奔跑</p><p>鼠标：环顾；左键开火，右键瞄准</p><p>C 蹲伏，R 装填（弹仓空时用桥夹，否则逐发补弹），E 交互 / 刀杀</p><p>1 / 2 / Q / 滚轮：步枪与手枪切换</p><p>J 日志，Esc 暂停</p></div>
   </div>
   <h3>潜行要点</h3>
   <p>蹲伏、静止、躲在灌木里、远离马灯，敌人更难发现你。奔跑和枪声会被听见。屏幕中心周围的弧形标记指向起疑的敌人：白色是在注意，橙色是在搜寻，红色是发现了你。</p>
-  <p>步枪一次只能装一发，枪声会惊动整个小镇。从背后靠近未警觉的敌人可以无声刀杀。</p>
+  <p>Gewehr 98 每开一枪都要拉一次枪栓，弹仓 5 发；鲁格手枪弹匣 8 发，射速快但威力小。枪声会惊动整个小镇。从背后靠近未警觉的敌人可以无声刀杀。</p>
   <button class="back" data-act="back">返回</button>
 </div></div>
 
 <div id="settings" class="screen panel"><div class="box scroll">
   <h2>设置</h2>
   <label>视角灵敏度 <input type="range" id="s-sens" min="0.4" max="2" step="0.05" value="1"></label>
-  <label>画质 <select id="s-q"><option value="auto">自动</option><option value="high">高</option><option value="low">流畅</option></select></label>
+  <label>画质 <select id="s-q"><option value="auto">自动</option><option value="high">高</option><option value="medium">中</option><option value="low">流畅</option></select></label>
   <label>音量 <input type="range" id="s-vol" min="0" max="1" step="0.05" value="0.9"></label>
   <p class="note">画质修改后重新载入生效。</p>
   <button class="back" data-act="back">返回</button>

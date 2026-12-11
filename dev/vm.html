@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>viewmodel preview</title>
+<style>html,body{margin:0;height:100%;background:#111;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js" } }</script>
+</head><body><canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { Tex } from '../js/gfx.js';
+import { Viewmodel } from '../js/vm/viewmodel.js';
+import { Rng } from '../js/vm/rng.js';
+import { WeaponMaterials } from '../js/weapons/materials.js';
+import { WEAPON_DEFS } from '../js/weapons/defs.js';
+import { buildG98, buildP08 } from '../js/weapons/models.js';
+const P = new URLSearchParams(location.search);
+const W = P.get('w') || 'rifle', view = P.get('view') || 'hip', T = +(P.get('t') || 0), clipName = P.get('clip');
+const canvas = document.getElementById('c');
+const r = new THREE.WebGLRenderer({ canvas, antialias: true }); r.setSize(innerWidth, innerHeight, false); r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.2;
+const mgr = new THREE.LoadingManager(); Tex.init(r, mgr); Tex.base = '../assets/tex/';
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2a3240);
+const cam = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 100); cam.position.set(0, 1.6, 0);
+const vcam = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.01, 10);
+const pm = new THREE.PMREMGenerator(r); const es = new THREE.Scene(); const sph = new THREE.Mesh(new THREE.SphereGeometry(5, 16, 8), new THREE.MeshBasicMaterial({ side: THREE.BackSide, color: 0x3a4658 })); es.add(sph); const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.6), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.4, 1) })); lamp.position.set(3, 1, -2); es.add(lamp);
+scene.environment = pm.fromScene(es, 0.03).texture;
+scene.add(new THREE.HemisphereLight(0x9aaccc, 0x302a22, 1.2)); const key = new THREE.DirectionalLight(0xffd8b0, 2.2); key.position.set(2, 3, 1); scene.add(key); const rim = new THREE.DirectionalLight(0x8aa6d0, 1.0); rim.position.set(-2, 1, -2); scene.add(rim);
+const vm = new Viewmodel({ rng: new Rng(7), viewScene: scene, camera: cam, viewCamera: vcam }, new WeaponMaterials());
+console.log('A'); const models = { rifle: buildG98(), pistol: buildP08() }; console.log('B');
+for (const id of ['rifle', 'pistol']) { const m = models[id]; const e = vm.addWeapon(m, WEAPON_DEFS[id]); }
+console.log('C'); vm.setActive(W);
+const w = vm.active;
+vm.onParts = (w, res) => {
+  const p = w.parts, ex = res.active ? res.extra : {};
+  if (w.id === 'rifle') {
+    const lift = ex.lift ?? 0, slide = ex.slide ?? 0;
+    p.bolt.position.set(0, w.model.nodes.boltRest.pos[1], w.boltTravel.z * slide); p.bolt.rotation.set(0, 0, lift * 1.32);
+    p.magazine.visible = (ex.clipVis ?? 0) > 0.5;
+    for (const [part, k] of [[p.round, 'roundVis'], [p.knife, 'knife']]) { part.visible = (ex[k] ?? 0) > 0.5; if (part.visible) { part.position.copy(vm._handPos).add(new THREE.Vector3(0.0, -0.025, -0.075).applyQuaternion(vm._handQuat)); part.quaternion.copy(vm._handQuat); } }
+  }
+};
+console.log('D', mgr.itemsLoaded, mgr.itemsTotal); await Tex.ready();
+console.log('E'); const s = { ads: view === 'ads', sprint: view === 'sprint', speed: 0, trigger: false };
+if (clipName) { vm.play(clipName); }
+let dt = 1 / 60; for (let i = 0; i < 120; i++) vm.update(dt, s);
+if (clipName) { vm.play(clipName); let t = 0; while (t < T - 1e-6) { const d = Math.min(1 / 60, T - t); vm.update(d, s); t += d; } }
+vm.update(0.0001, s);
+if (view === 'side') { // look at the rig from outside
+  const oc = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 20); oc.position.set(1.1, 1.75, -0.35); oc.lookAt(0.05, 1.5, -0.35); r.render(scene, oc);
+} else if (view === 'top') {
+  const oc = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 20); oc.position.set(0.15, 2.5, -0.3); oc.lookAt(0.1, 1.5, -0.3); r.render(scene, oc);
+} else r.render(scene, vcam);
+window.__done = true;
+</script></body></html>

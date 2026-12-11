@@ -1,41 +1,42 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
+import { Renderer, qualityFor, Tex, U } from './gfx.js';
 import { World, roadZ, SPAWN } from './world.js';
 import { Enemies } from './enemies.js';
 import { Player } from './player.js';
+import { FX } from './fx.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { clamp, lerp, smooth, angleDiff } from './util.js';
 import { CHAPTERS, PREMISE, INTRO, OBJ, DOCS, ENDING } from './story.js';
 
 const $ = id => document.getElementById(id);
-const SAVE_KEY = 'raintown.v1';
+const SAVE_KEY = 'raintown.v2';
+const START_AMMO = { rifle: { mag: 5, res: 10 }, pistol: { mag: 8, res: 8 } };
 const save = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
 const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {} };
 save.settings ||= { sens: 1, q: 'auto', vol: 0.9 };
 const isTouch = Input.touch; if (isTouch) document.body.classList.add('touch');
 const URLP = new URLSearchParams(location.search);
-const qset = URLP.get('q') || (save.settings.q === 'auto' ? (isTouch ? 'low' : 'high') : save.settings.q);
-const Q = { low: qset === 'low' };
+const qset = URLP.get('q') || (save.settings.q === 'auto' ? (isTouch ? 'medium' : 'high') : save.settings.q);
+const Q = qualityFor(qset, isTouch); if (URLP.get('dpr')) Q.dpr = +URLP.get('dpr');
 Input.sens = save.settings.sens;
 
 // ---------- renderer ----------
 const canvas = $('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !Q.low, powerPreference: 'high-performance' });
-renderer.setPixelRatio(URLP.get('dpr') ? +URLP.get('dpr') : Math.min(devicePixelRatio, Q.low ? 1.5 : 2));
-renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
-renderer.autoClear = false;
+const gfx = new Renderer(canvas, Q); const renderer = gfx.r;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 420); camera.rotation.order = 'YXZ';
 const fx = $('fx'), fctx = fx.getContext('2d');
 
-let world, enemies, player;
+let world, enemies, player, effects;
 let state = 'loading', stateT = 0, gameT = 0, clockMin = 52;
 const clues = new Set(), lore = new Set();
 let checkpoint = null, interactables = [], currentPrompt = null, prevState = null, docReturn = 'play';
 
 function resize() {
-  const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); player?.setAspect(w / h);
+  const w = innerWidth, h = innerHeight; gfx.resize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); player?.setAspect(w / h);
+  if (world?.splashU) world.splashU.uPx.value = h * renderer.getPixelRatio() / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
   fx.width = w; fx.height = h;
 }
 addEventListener('resize', resize);
@@ -44,17 +45,22 @@ addEventListener('resize', resize);
 async function boot() {
   resize();
   const mgr = new THREE.LoadingManager(); mgr.onProgress = (u, l, t) => { $('loadBar').style.width = (l / t * 70) + '%'; };
-  const loader = new GLTFLoader(mgr);
-  const [village, nature, soldier] = await Promise.all(['assets/village.glb', 'assets/nature.glb', 'assets/soldier.glb'].map(u => loader.loadAsync(u)));
+  const loader = new GLTFLoader(mgr); Tex.init(renderer, mgr);
+  const [village, soldier] = await Promise.all(['assets/village.glb', 'assets/soldier.glb'].map(u => loader.loadAsync(u)));
   $('loadT').textContent = '正在搭建小镇……'; await frame();
-  world = new World(scene, { village, nature, renderer }, Q);
+  world = new World(scene, { village, renderer }, Q);
   await world.build(p => { $('loadBar').style.width = (70 + p * 25) + '%'; });
   enemies = new Enemies(scene, soldier, world);
   enemies.spawn(guardDefs()); enemies.placeCorpse(world.bodyPos);
-  player = new Player(camera, world, enemies);
+  effects = new FX(scene, world, Audio); enemies.fx = effects;
+  player = new Player(camera, world, enemies, effects);
   player.setAspect(innerWidth / innerHeight);
   hookEvents();
   buildInteractables();
+  gfx.setupPost(scene, camera, player.vScene, player.vCam); if (gfx.noAO) gfx.noAO.push(...(world.noAO || []), ...effects.noAO);
+  resize();
+  $('loadT').textContent = '正在载入贴图……';
+  await Tex.ready();
   $('loadBar').style.width = '100%';
   // warm up shaders
   camera.position.set(0, 10, 30); camera.lookAt(0, 0, -10); renderer.compile(scene, camera); renderer.compile(player.vScene, player.vCam);
@@ -103,7 +109,7 @@ function hookEvents() {
   player.onDeath = () => { setTimeout(() => { if (state === 'play') die(); }, 1300); };
   player.onAmmo = updateHUD; player.onStance = updateHUD;
   player.onNoAmmo = () => toast('没有子弹了');
-  player.onHit = h => { toast(h.head ? '爆头' : '命中', 900); };
+  player.onHit = h => { const hm = $('hm'); hm.className = ''; void hm.offsetWidth; hm.className = 'on' + (h.killed ? ' kill' : '') + (h.head ? ' head' : ''); if (h.head && h.killed) toast('爆头', 900); };
   enemies.onAlert = () => { player.stats.detected++; };
   world.onBolt = s => { setTimeout(() => Audio.thunder(0), 400 + Math.random() * 2600); };
   document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
@@ -138,7 +144,7 @@ function renderJournal() {
   const all = [...clues, ...lore];
   if (!all.length) h += '<p style="color:var(--dim)">还没有发现任何东西。</p>';
   for (const id of all) h += `<div class="item" data-doc="${id}"><b>${DOCS[id].tag}</b>${DOCS[id].title}</div>`;
-  h += `<h3>随身物品</h3><p>老式单发步枪 · 子弹 ${player.chamber + player.reserve} 发 · 折刀 · 停在 4:17 的怀表 · 半张命令残页：“……务必在钟声之前……”</p>`;
+  h += `<h3>随身物品</h3><p>Gewehr 98 栓动步枪 · 步枪弹 ${player.weapons.total('rifle')} 发 · 鲁格手枪 · 手枪弹 ${player.weapons.total('pistol')} 发 · 折刀 · 停在 4:17 的怀表 · 半张命令残页：“……务必在钟声之前……”</p>`;
   $('journalT').innerHTML = h;
   $('journalT').querySelectorAll('.item').forEach(el => el.onclick = () => { $('journal').classList.remove('show'); openDoc(el.dataset.doc, 'journal'); });
 }
@@ -159,7 +165,7 @@ function showTitle() {
 function startNew() {
   Audio.init(); Audio.setAmbience(0.0, 0.1);
   clues.clear(); lore.clear(); save.cp = null; persist();
-  player.stats = { shots: 0, kills: 0, detected: 0, takedowns: 0 }; player.chamber = 1; player.reserve = 7; player.health = 3; player.dead = false;
+  player.stats = { shots: 0, kills: 0, detected: 0, takedowns: 0 }; player.weapons.setAmmo(START_AMMO); player.health = 3; player.dead = false;
   $('title').classList.remove('show'); $('fade').style.transition = 'none'; $('fade').style.opacity = 1; $('lids').classList.add('closed');
   requestAnimationFrame(() => { $('fade').style.transition = ''; });
   enemies.reset(); placeRoadPatrolForIntro();
@@ -170,7 +176,7 @@ function startNew() {
 function continueGame() {
   Audio.init(); const s = save.cp; if (!s) return startNew();
   clues.clear(); lore.clear(); s.clues.forEach(c => clues.add(c)); (s.lore || []).forEach(c => lore.add(c));
-  player.chamber = s.chamber; player.reserve = s.reserve; player.stats = s.stats || player.stats; clockMin = s.clock || 52;
+  player.weapons.setAmmo(s.ammo || START_AMMO); player.stats = s.stats || player.stats; clockMin = s.clock || 52;
   checkpoint = s; $('title').classList.remove('show');
   retry();
 }
@@ -185,13 +191,13 @@ function pause() { if (state !== 'play') return; prevState = 'play'; setState('p
 function resume() { panelStack = []; document.querySelectorAll('.screen.panel.show').forEach(e => e.classList.remove('show')); setState('play'); Input.enabled = true; Input.clearEdges(); Audio.setAmbience(0.85, 0.5); if (!isTouch) canvas.requestPointerLock?.(); }
 function die() { setState('dead'); Input.enabled = false; document.exitPointerLock?.(); $('deathSub').textContent = clues.size ? `已找到 ${clues.size}/3 份证据。检查点会保留你的进度。` : '保持低姿态，躲开马灯的光。'; $('death').classList.add('show'); Audio.setTension(0); }
 function retry() {
-  const cp = checkpoint || { x: SPAWN.x, z: SPAWN.z, yaw: 0, clues: [], chamber: 1, reserve: 7 };
-  enemies.reset(); player.respawn(cp); player.pitch = 0; player.chamber = Math.max(cp.chamber, player.chamber); player.reserve = cp.reserve;
+  const cp = checkpoint || { x: SPAWN.x, z: SPAWN.z, yaw: 0, clues: [], ammo: START_AMMO };
+  enemies.reset(); player.respawn(cp); player.pitch = 0;
   if (clues.size === 3) world.figure.visible = false;
   $('hurt').style.opacity = 0; beginPlay(); toast('检查点', 1500);
 }
 function makeCheckpoint() {
-  checkpoint = { x: player.pos.x, z: player.pos.z, yaw: player.yaw, clues: [...clues], lore: [...lore], chamber: player.chamber, reserve: player.reserve, stats: player.stats, clock: clockMin };
+  checkpoint = { x: player.pos.x, z: player.pos.z, yaw: player.yaw, clues: [...clues], lore: [...lore], ammo: JSON.parse(JSON.stringify(player.ammo)), stats: player.stats, clock: clockMin };
   save.cp = checkpoint; persist();
 }
 
@@ -211,7 +217,7 @@ function closeDoc() {
 function collect(id) {
   const d = DOCS[id];
   if (d.kind === 'clue') {
-    if (!clues.has(id)) { clues.add(id); if (id === 'body') { player.reserve += 3; } toast(`获得${d.tag}：${d.title}`, 2600); setTimeout(() => toast('检查点已保存', 1600), 2700); makeCheckpoint(); save.towerToastShown = false; }
+    if (!clues.has(id)) { clues.add(id); if (id === 'body') { player.ammo.rifle.res += 5; player.ammo.pistol.res += 8; } toast(`获得${d.tag}：${d.title}`, 2600); setTimeout(() => toast('检查点已保存', 1600), 2700); makeCheckpoint(); save.towerToastShown = false; }
   } else if (!lore.has(id)) { lore.add(id); Audio.pickup(); }
   updateHUD(); openDoc(id);
 }
@@ -224,7 +230,9 @@ function updateHUD() {
   [...$('clues').children].forEach((el, i) => el.classList.toggle('on', i < clues.size));
   [...$('hp').children].forEach((el, i) => { el.classList.toggle('on', i < player.health); el.classList.toggle('lost', i >= player.health); });
   $('stance').textContent = player.stance === 'crouch' ? '蹲伏' : '站立';
-  $('chamber').classList.toggle('on', player.chamber > 0); $('reserve').textContent = player.reserve;
+  const W = player.weapons, a = W.ammo[W.cur], D = W.def; $('wname').textContent = D.label; $('mag').textContent = a.mag; $('reserve').textContent = a.res;
+  $('pips').innerHTML = W.cur === 'rifle' ? Array.from({ length: 5 }, (_, i) => `<i class="${i < a.mag ? 'on' : ''}"></i>`).join('') : '';
+  $('ammo').classList.toggle('low', a.mag === 0);
 }
 function subtitle(text) { const s = $('subs'); if (text) { if (s.textContent !== text) { s.textContent = text; } s.classList.add('on'); } else s.classList.remove('on'); }
 function timedSubs(list, t) { const cur = list.find(([a, b]) => t >= a && t < b); subtitle(cur ? cur[2] : null); }
@@ -242,6 +250,7 @@ function drawFX(info) {
     fctx.strokeStyle = `rgba(${col},${0.45 + lvl * 0.5})`; fctx.lineWidth = 5; fctx.beginPath(); fctx.arc(cx, cy, R, a - 0.22 * lvl, a + 0.22 * lvl); fctx.stroke();
     if (it.alert || lvl > 0.95) { fctx.fillStyle = `rgba(${col},0.95)`; fctx.font = 'bold 14px sans-serif'; fctx.textAlign = 'center'; fctx.fillText('!', cx + Math.cos(a) * (R + 16), cy + Math.sin(a) * (R + 16) + 5); }
   }
+  if (player.hitFrom) { v.set(player.hitFrom.x, player.eyeY, player.hitFrom.z).applyMatrix4(inv); const a = Math.atan2(v.x, -v.z) - Math.PI / 2; const al = Math.min(1, player.hitFrom.t); fctx.strokeStyle = `rgba(200,30,20,${0.75 * al})`; fctx.lineWidth = 9; fctx.beginPath(); fctx.arc(cx, cy, R * 1.25, a - 0.32, a + 0.32); fctx.stroke(); }
   // noise ring
   if (player.noiseT > 0 && player.lastNoise > 3) { fctx.strokeStyle = `rgba(236,230,218,${player.noiseT * 0.25})`; fctx.lineWidth = 1.5; fctx.beginPath(); fctx.arc(cx, cy, R * 0.55 + (0.6 - player.noiseT) * 40, 0, 7); fctx.stroke(); }
 }
@@ -281,7 +290,7 @@ function updateIntro(dt) {
 }
 function finishIntro() {
   $('card').classList.remove('on'); subtitle(null); player.armT = 0;
-  player.pitch = 0; checkpoint = { x: player.pos.x, z: player.pos.z, yaw: player.yaw, clues: [], lore: [], chamber: 1, reserve: 7, stats: player.stats, clock: 52 }; save.cp = checkpoint; persist();
+  player.pitch = 0; checkpoint = { x: player.pos.x, z: player.pos.z, yaw: player.yaw, clues: [], lore: [], ammo: JSON.parse(JSON.stringify(player.ammo)), stats: player.stats, clock: 52 }; save.cp = checkpoint; persist();
   beginPlay(); toast('保持隐蔽，潜入小镇', 3000);
 }
 let endFlags = {};
@@ -357,10 +366,16 @@ function updatePlay(dt) {
 
 // ---------- main loop ----------
 let last = performance.now(), titleT = 0;
+const TEST = URLP.has('test');
 function loop(now) {
   requestAnimationFrame(loop);
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!world) return;
+  if (!world || (TEST && state !== 'loading' && !window.__run)) return;
+  tick(dt, true);
+}
+// test harness: advance the simulation without rendering, then render one frame
+window.__step = (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) tick(dt, i === n - 1); return state; };
+function tick(dt, render) {
   stateT += dt;
   let info = { ind: [] };
   if (Audio.ready && Audio._v !== save.settings.vol) { Audio._v = save.settings.vol; Audio.setVolume(save.settings.vol); }
@@ -372,23 +387,24 @@ function loop(now) {
     }
     case 'intro': enemies.update(dt, player, camera, false); updateIntro(dt); ambience(dt); player.updateWeapon(dt); if (state === 'intro' && stateT > 25) player.gunRaise = Math.min(1, player.gunRaise); break;
     case 'play': info = updatePlay(dt); break;
-    case 'ending': enemies.update(dt, player, camera, false); updateEnding(dt); camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ'); player.gunRaise = Math.max(0, player.gunRaise - dt); break;
-    case 'dead': { enemies.update(dt, player, camera, true); camera.position.y = lerp(camera.position.y, player.pos.y + 0.3, dt * 2); camera.rotation.z = lerp(camera.rotation.z, 0.9, dt * 2); break; }
+    case 'ending': enemies.update(dt, player, camera, false); updateEnding(dt); camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ'); player.updateWeapon(dt); break;
+    case 'dead': { enemies.update(dt, player, camera, true); camera.position.y = lerp(camera.position.y, player.pos.y + 0.3, dt * 2); camera.rotation.z = lerp(camera.rotation.z, 0.9, dt * 2); player.updateWeapon(dt); break; }
     default: break;
   }
   if (state === 'dead' || state === 'play') { /* keep */ }
   if (Input.consume('skip') && state === 'intro') stateT = 999;
-  world.update(dt, camera);
+  world.update(dt, camera); effects.update(dt, camera);
   Audio.update(dt);
   $('clock').textContent = `${clockMin >= 60 ? '04' : '03'}:${String(clockMin % 60).padStart(2, '0')}`;
   // viewmodel: torso visible when looking down
-  renderer.clear(); renderer.render(scene, camera); window.__mainInfo = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
-  if (state === 'play' || state === 'doc' || state === 'paused' || state === 'dead' || (state === 'intro' && stateT > 18) || state === 'ending') {
-    renderer.clearDepth(); renderer.render(player.vScene, player.vCam);
-  }
+  const vm = state === 'play' || state === 'doc' || state === 'paused' || state === 'dead' || (state === 'intro' && stateT > 18) || state === 'ending';
+  if (!render) return;
+  renderer.info.autoReset = false; renderer.info.reset();
+  gfx.render(dt, { viewmodel: vm, hurt: state === 'play' || state === 'dead' ? Math.max(player.hurtT * 0.8, player.health === 1 ? 0.35 : 0, state === 'dead' ? 0.7 : 0) : 0, aim: player.aimT || 0 });
+  window.__mainInfo = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
   drawFX(info);
 }
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__g = { info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, progs: renderer.info.programs.length }; }, skip() { stateT = 999; }, tp(x, z, yaw = 0, pitch = 0) { player.pos.set(x, world.heightAt(x, z), z); player.yaw = yaw; player.pitch = pitch; }, get stateT() { return stateT; }, set stateT(v) { stateT = v; }, get world() { return world; }, get player() { return player; }, get enemies() { return enemies; }, get state() { return state; }, setState, startNew, beginPlay, clues, collect, startEnding, act, camera };
+window.__g = { info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, progs: renderer.info.programs.length }; }, skip() { stateT = 999; }, tp(x, z, yaw = 0, pitch = 0) { player.pos.set(x, world.heightAt(x, z), z); player.yaw = yaw; player.pitch = pitch; }, get stateT() { return stateT; }, set stateT(v) { stateT = v; }, get world() { return world; }, get player() { return player; }, get enemies() { return enemies; }, get state() { return state; }, get fx() { return effects; }, setState, startNew, beginPlay, clues, collect, startEnding, act, camera };
 boot().catch(e => { console.error(e); $('loadT').textContent = '载入失败：' + e.message; });

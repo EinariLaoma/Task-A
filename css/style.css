@@ -39,8 +39,9 @@ html,body{margin:0;height:100%;background:#0b0f14;overflow:hidden;font-family:va
 #hp{display:flex;gap:4px} #hp i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--ink);opacity:.9} #hp i.on{background:var(--ink)} #hp i.lost{border-color:var(--red);opacity:.6}
 #vis{width:60px;height:3px;background:rgba(255,255,255,.15)} #visBar{height:100%;width:30%;background:var(--ink);transition:width .2s}
 #ammo{position:absolute;right:calc(20px + var(--sar));bottom:calc(16px + var(--sab));display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
-#chamber{width:8px;height:26px;border-radius:3px 3px 1px 1px;border:1.5px solid #c9a35a} #chamber.on{background:linear-gradient(#e6c27a,#9c7832)}
-#reserve::before{content:"× ";font-size:13px;color:var(--dim);font-weight:400}
+#wname{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--dim);text-transform:uppercase}#pips{display:flex;gap:3px}#pips i{width:6px;height:22px;border-radius:3px 3px 1px 1px;border:1.2px solid rgba(201,163,90,.55)}#pips i.on{background:linear-gradient(#e6c27a,#9c7832);border-color:#c9a35a}#mag{font-size:24px}#ammo.low #mag{color:#e0604c}
+#hm{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;opacity:0;pointer-events:none}#hm i{position:absolute;left:50%;top:50%;width:2px;height:8px;margin:-4px 0 0 -1px;background:#f2eee6;box-shadow:0 0 2px #000}#hm i:nth-child(1){transform:rotate(45deg) translateY(-9px)}#hm i:nth-child(2){transform:rotate(135deg) translateY(-9px)}#hm i:nth-child(3){transform:rotate(225deg) translateY(-9px)}#hm i:nth-child(4){transform:rotate(315deg) translateY(-9px)}#hm.on{animation:hm .32s ease-out}#hm.kill i{background:#e0483a}#hm.head{transform:scale(1.25)}@keyframes hm{0%{opacity:1;transform:scale(1.35)}100%{opacity:0;transform:scale(1)}}
+#reserve{font-size:14px;color:var(--dim);font-weight:500}#reserve::before{content:"/ ";font-size:13px;color:var(--dim);font-weight:400}
 body.touch #status{left:auto;right:calc(16px + var(--sar));bottom:auto;top:calc(52px + var(--sat))}
 body.touch #ammo{right:calc(124px + var(--sar));bottom:calc(30px + var(--sab));font-size:16px}
 body.touch #obj{max-width:46vw}
@@ -62,6 +63,7 @@ body.touch #obj{max-width:46vw}
 #b-aim{width:58px;height:58px;right:calc(118px + var(--sar));bottom:calc(84px + var(--sab))}
 #b-crouch{width:54px;height:54px;right:calc(40px + var(--sar));bottom:calc(124px + var(--sab))}
 #b-reload{width:46px;height:46px;right:calc(108px + var(--sar));bottom:calc(150px + var(--sab))}
+#b-swap{width:46px;height:46px;right:calc(30px + var(--sar));bottom:calc(196px + var(--sab))}
 #b-use{width:64px;height:64px;right:calc(190px + var(--sar));bottom:calc(120px + var(--sab));font-size:14px;font-weight:700;color:var(--amber);border-color:var(--amber);display:none}
 #b-use.on{display:grid}
 
